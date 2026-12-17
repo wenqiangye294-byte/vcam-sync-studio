@@ -1,0 +1,20 @@
+{
+  "id": "v4_usb_tunnel",
+  "version": "V4",
+  "name": "V4 USB 有线隧道 + Wi-Fi 双模容灾版",
+  "tagline": "原生实现 Apple usbmuxd 协议枚举有线设备并转发 TCP 隧道，无 Wi-Fi 或路由器隔离环境也可传输大视频，拔线自动回落 Wi-Fi",
+  "storage_model": "cas_dual_transport",
+  "storage_multiplier_formula": "1.0x",
+  "transport": "USB usbmuxd (27015) + Wi-Fi Failover",
+  "requires_background_keepalive": false,
+  "hook_layers": 5,
+  "zero_drag_watch": false,
+  "capture_debounce": false,
+  "strengths": [
+    "数据线直连绕过公司 Wi-Fi AP 隔离与 Windows 防火墙拦截",
+    "大视频同步速度远超弱 Wi-Fi 信号环境，断线自动切回 Wi-Fi"
+  ],
+  "tradeoffs": [
+    "Windows 开启 USB 隧道需要本机装有 Apple Mobile Device Support（iTunes/爱思驱动）且需插线"
+  ]
+}

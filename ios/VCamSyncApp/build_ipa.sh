@@ -33,6 +33,7 @@ FRAMEWORKS=(
   -framework Foundation
   -framework UIKit
   -framework AVFoundation
+  -framework AudioToolbox
   -framework CoreMedia
   -framework CoreVideo
   -framework CoreImage

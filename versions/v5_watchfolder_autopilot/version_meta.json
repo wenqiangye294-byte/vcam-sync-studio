@@ -1,0 +1,20 @@
+{
+  "id": "v5_watchfolder_autopilot",
+  "version": "V5",
+  "name": "V5 文件夹自动监听无人值守 + 移动导播版",
+  "tagline": "自动监听下载目录或主图工作台导出目录，按子文件夹自动建商品包、自然排序并 SHA-256 去重，附带手机网页极速导播台",
+  "storage_model": "watch_folder_cas",
+  "storage_multiplier_formula": "1.0x (CAS)",
+  "transport": "Wi-Fi Auto-Push + Mobile Web Remote",
+  "requires_background_keepalive": false,
+  "hook_layers": 5,
+  "zero_drag_watch": true,
+  "capture_debounce": false,
+  "strengths": [
+    "全自动无人值守：图片/视频落盘即自动建包、排序、去重、推送，无需手动拖拽",
+    "内置响应式手机网页导播台（/mobile），副机或 Safari 可直接切商品/切图"
+  ],
+  "tradeoffs": [
+    "强依赖目录结构习惯，不适合零散单张临时调整"
+  ]
+}

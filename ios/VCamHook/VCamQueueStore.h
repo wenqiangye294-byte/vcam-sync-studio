@@ -24,6 +24,7 @@ extern NSString *const VCamQueueStoreDidChangeNotification;
 @property (nonatomic, readonly) NSInteger photoCount;
 @property (nonatomic, readonly) NSInteger videoCursor;
 @property (nonatomic, readonly) NSInteger videoCount;
+@property (nonatomic, readonly) NSInteger captureDebounceMs;
 
 @property (atomic, assign) BOOL isRecordingVideo;
 

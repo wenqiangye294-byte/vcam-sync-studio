@@ -1,0 +1,21 @@
+{
+  "id": "v2_loopback_streaming",
+  "version": "V2",
+  "name": "V2 127.0.0.1 回环零拷贝实时流直驱版",
+  "tagline": "全球 CAS 内容寻址去重 + 127.0.0.1 本地回环直驱，手机端零重复文件拷贝且免选目标 App",
+  "storage_model": "cas_dedup_loopback",
+  "storage_multiplier_formula": "1.0x",
+  "transport": "Wi-Fi CAS + 127.0.0.1 Loopback Stream",
+  "requires_background_keepalive": true,
+  "hook_layers": 5,
+  "zero_drag_watch": false,
+  "capture_debounce": false,
+  "strengths": [
+    "SHA-256 全局内容寻址去重，相同素材零重复存储（1.0x 空间）",
+    "无需手动勾选镜像目标 App，注入即读 127.0.0.1:18765 热通道"
+  ],
+  "tradeoffs": [
+    "完全依赖 VCamSync 伴侣在后台保活（需开启静音音频保活，略微增加后台耗电）",
+    "无网络回环权限或伴侣被系统强杀时取景会中断"
+  ]
+}

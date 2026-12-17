@@ -1,5 +1,6 @@
 #import "VCamQueueStore.h"
 #import "../shared/VCamProtocol.h"
+#import <QuartzCore/QuartzCore.h>
 #import <notify.h>
 
 NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeNotification";
@@ -29,6 +30,8 @@ NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeN
 @property (nonatomic, copy) NSString *productName;
 @property (nonatomic, assign) NSInteger photoCursor;
 @property (nonatomic, assign) NSInteger videoCursor;
+@property (nonatomic, assign) NSInteger captureDebounceMs;
+@property (nonatomic, assign) CFTimeInterval lastAutoAdvanceTime;
 @end
 
 @implementation VCamQueueStore
@@ -52,6 +55,7 @@ NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeN
         _productName = @"";
         _isEnabled = YES;
         _showHUD = YES;
+        _captureDebounceMs = 450;
         _photos = @[];
         _videos = @[];
 
@@ -187,6 +191,7 @@ NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeN
         self.rotation = [queueDict[@"rotation"] integerValue];
         self.mirror = [queueDict[@"mirror"] boolValue];
         self.videoReplaceMode = [queueDict[@"video_replace_mode"] isKindOfClass:[NSString class]] ? queueDict[@"video_replace_mode"] : @"full";
+        self.captureDebounceMs = queueDict[@"capture_debounce_ms"] ? [queueDict[@"capture_debounce_ms"] integerValue] : 450;
 
         NSDictionary *prod = [queueDict[@"product"] isKindOfClass:[NSDictionary class]] ? queueDict[@"product"] : nil;
         if (prod) {
@@ -370,7 +375,19 @@ NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeN
             }
         }
     }
+    BOOL enabledNow = self.isEnabled;
     [self.lock unlock];
+
+    // Loopback hot fallback if sandbox mirror isn't present
+    if (!result && enabledNow) {
+        NSURL *loopURL = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/api/hook/current.jpg", VCamLocalBridgePort]];
+        if (loopURL) {
+            NSData *hot = [NSData dataWithContentsOfURL:loopURL];
+            if (hot.length > 0) {
+                result = hot;
+            }
+        }
+    }
     return result;
 }
 
@@ -384,6 +401,14 @@ NSString *const VCamQueueStoreDidChangeNotification = @"VCamQueueStoreDidChangeN
 
 - (void)advancePhotoCursorWithReason:(NSString *)reason {
     [self.lock lock];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (self.captureDebounceMs > 0 && self.lastAutoAdvanceTime > 0 &&
+        ((now - self.lastAutoAdvanceTime) * 1000.0) < (double)self.captureDebounceMs) {
+        [self.lock unlock];
+        return;
+    }
+    self.lastAutoAdvanceTime = now;
+
     NSInteger count = (NSInteger)self.photos.count;
     NSString *itemID = @"";
     if (count > 0) {

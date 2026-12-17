@@ -2,6 +2,7 @@
 #import "../shared/VCamProtocol.h"
 #import <notify.h>
 #import <objc/message.h>
+#import <sys/clonefile.h>
 #import <sys/stat.h>
 
 @implementation VCamInstalledApp
@@ -267,7 +268,9 @@ static void vcam_chmod_recursive(NSString *path, mode_t dirMode, mode_t fileMode
             BOOL needsCopy = (dstAttr == nil) || ([srcAttr fileSize] != [dstAttr fileSize]);
             if (needsCopy) {
                 [fm removeItemAtPath:dstFile error:nil];
-                [fm copyItemAtPath:srcFile toPath:dstFile error:nil];
+                if (clonefile(srcFile.fileSystemRepresentation, dstFile.fileSystemRepresentation, 0) != 0) {
+                    [fm copyItemAtPath:srcFile toPath:dstFile error:nil];
+                }
             }
             chmod(dstFile.fileSystemRepresentation, 0666);
         }

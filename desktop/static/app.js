@@ -86,8 +86,14 @@
     $("videoModeSelect").value = config.video_replace_mode || "full";
     $("fillModeSelect").value = config.fill_mode || "fill";
     $("rotationSelect").value = String(config.rotation ?? 0);
+    $("debounceSelect").value = String(config.capture_debounce_ms ?? 450);
     $("mirrorChk").checked = Boolean(config.mirror);
     $("showHudChk").checked = Boolean(config.show_hud);
+
+    // WatchFolder & USB
+    renderWatch(state.full.watch);
+    renderUSB(state.full.usb);
+    renderSimulatorStage();
 
     // Network & QR
     renderNetwork(network);
@@ -236,6 +242,55 @@
         `;
       })
       .join("");
+  }
+
+  function renderWatch(watch) {
+    if (!watch) return;
+    $("watchEnabledChk").checked = Boolean(watch.enabled);
+    if (document.activeElement !== $("watchFolderInput")) {
+      $("watchFolderInput").value = watch.folder || "";
+    }
+    $("watchSubfoldersChk").checked = Boolean(watch.create_subfolders);
+    $("watchSuggestBtn").style.display = watch.suggested_folder ? "" : "none";
+    $("watchStatusText").textContent = watch.last_error
+      ? `错误：${watch.last_error}`
+      : watch.enabled
+      ? `监听中 · 上次新增 ${watch.last_imported_count || 0} 个`
+      : "尚未开启自动监听";
+  }
+
+  function renderUSB(usb) {
+    if (!usb) return;
+    const badge = $("usbBadge");
+    if (usb.tunnel_active) {
+      badge.textContent = `隧道已开启 :${usb.local_port}`;
+    } else if (usb.usb_devices && usb.usb_devices.length > 0) {
+      badge.textContent = `${usb.usb_devices.length} 台 USB 就绪`;
+    } else {
+      badge.textContent = usb.usbmuxd_reachable ? "无 USB 设备" : "Wi-Fi 模式";
+    }
+    $("usbDetailText").textContent = usb.tunnel_active
+      ? `已将本地 ${usb.local_port} 转发到 iPhone 端口 ${usb.remote_port}`
+      : usb.error
+      ? `${usb.error}`
+      : "数据线插上电脑后点击「开启隧道」即可有线直传。";
+  }
+
+  function renderSimulatorStage() {
+    if (!state.full || $("simModal").classList.contains("hidden")) return;
+    const prod = state.full.manifest.product;
+    const cfg = state.full.config;
+    const photos = prod.photos || [];
+    const cur = photos[prod.photo_cursor];
+    if (!cur) {
+      $("simStage").innerHTML = `<div class="empty-hint" style="color:#cbd5e1;">当前商品包暂无待拍照片</div>`;
+      return;
+    }
+    const rot = Number(cfg.rotation || 0);
+    const scaleX = cfg.mirror ? -1 : 1;
+    const fit = cfg.fill_mode === "fit" ? "contain" : "cover";
+    $("simStage").innerHTML = `<img src="${escapeHtml(cur.url)}" style="object-fit:${fit}; transform: scaleX(${scaleX}) rotate(${rot}deg);" alt="sim" />`;
+    $("simStatusText").textContent = `当前待拍：#${prod.photo_cursor + 1} / ${photos.length} (${cur.original_name}) · 视频队列 ${(prod.videos || []).length} 个`;
   }
 
   function renderEvents(events) {
@@ -604,12 +659,156 @@
     $("rotationSelect").addEventListener("change", (e) =>
       patchSettings({ rotation: Number(e.target.value) })
     );
+    $("debounceSelect").addEventListener("change", (e) =>
+      patchSettings({ capture_debounce_ms: Number(e.target.value) })
+    );
     $("mirrorChk").addEventListener("change", (e) =>
       patchSettings({ mirror: e.target.checked })
     );
     $("showHudChk").addEventListener("change", (e) =>
       patchSettings({ show_hud: e.target.checked })
     );
+
+    // WatchFolder controls
+    const saveWatch = async (patch) => {
+      try {
+        const res = await apiFetch("/api/watch/config", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (res.state) {
+          state.full = res.state;
+          renderAll();
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+    $("watchEnabledChk").addEventListener("change", (e) =>
+      saveWatch({
+        watch_enabled: e.target.checked,
+        watch_folder: $("watchFolderInput").value.trim(),
+        watch_create_subfolders: $("watchSubfoldersChk").checked,
+      })
+    );
+    $("watchSubfoldersChk").addEventListener("change", (e) =>
+      saveWatch({ watch_create_subfolders: e.target.checked })
+    );
+    $("watchSuggestBtn").addEventListener("click", () => {
+      if (state.full && state.full.watch && state.full.watch.suggested_folder) {
+        $("watchFolderInput").value = state.full.watch.suggested_folder;
+        saveWatch({ watch_folder: state.full.watch.suggested_folder });
+      }
+    });
+    $("watchScanNowBtn").addEventListener("click", async () => {
+      try {
+        await saveWatch({ watch_folder: $("watchFolderInput").value.trim() });
+        const res = await apiFetch("/api/watch/scan-now", { method: "POST" });
+        if (res.state) {
+          state.full = res.state;
+          renderAll();
+        }
+        showToast(`扫描完成：新增 ${res.imported || 0}，去重跳过 ${res.skipped_duplicates || 0}`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    // USB controls
+    $("usbRefreshBtn").addEventListener("click", async () => {
+      try {
+        const usb = await apiFetch("/api/usb/status");
+        if (state.full) state.full.usb = usb;
+        renderUSB(usb);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    $("usbStartBtn").addEventListener("click", async () => {
+      try {
+        const usb = await apiFetch("/api/usb/tunnel/start", { method: "POST" });
+        if (state.full) state.full.usb = usb;
+        renderUSB(usb);
+        if (usb.error) showToast(usb.error, true);
+        else showToast("USB 隧道已开启");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    $("usbStopBtn").addEventListener("click", async () => {
+      try {
+        const usb = await apiFetch("/api/usb/tunnel/stop", { method: "POST" });
+        if (state.full) state.full.usb = usb;
+        renderUSB(usb);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    // Simulator & Versions comparison modals
+    $("simOpenBtn").addEventListener("click", () => {
+      $("simModal").classList.remove("hidden");
+      renderSimulatorStage();
+    });
+    $("closeSimModalBtn").addEventListener("click", () => $("simModal").classList.add("hidden"));
+    $("simCaptureBtn").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/sim/capture", { method: "POST" });
+        if (res.state) {
+          state.full = res.state;
+          renderAll();
+        }
+        if (res.debounced) showToast(`已防连拍去抖拦截（< ${res.debounce_ms}ms）`);
+        else showToast(`模拟拍摄 #${(res.shot_index || 0) + 1} 成功`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    $("simRecordBtn").addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/sim/record", { method: "POST" });
+        if (res.state) {
+          state.full = res.state;
+          renderAll();
+        }
+        showToast(`模拟长按录制视频 #${(res.recorded_index || 0) + 1} 完成`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    $("versionsOpenBtn").addEventListener("click", async () => {
+      $("versionsModal").classList.remove("hidden");
+      try {
+        const data = await apiFetch("/api/versions/comparison");
+        const rows = (data.results || [])
+          .map((r, idx) => {
+            const m = r.meta || {};
+            const s = r.scores || {};
+            const b = r.benchmark || {};
+            const isWin = m.id === data.winner_id;
+            return `<tr class="${isWin ? "cmp-winner" : ""}">
+              <td>#${idx + 1}</td>
+              <td>${escapeHtml(m.name || m.id)}</td>
+              <td>${escapeHtml(m.storage_multiplier_formula || "-")}</td>
+              <td>${escapeHtml(String(m.hook_layers || "-"))} 层</td>
+              <td>${b.ingest_16_files_ms ?? "-"} ms</td>
+              <td><strong>${s.total ?? "-"}</strong> / 100</td>
+            </tr>`;
+          })
+          .join("");
+        $("versionsModalBody").innerHTML = `
+          <p><strong>主选优胜方案：</strong>${escapeHtml(data.winner_name || "V3 旗舰版")}（已将 V4 USB 隧道与 V5 文件夹监听融合进当前桌面与 iOS 端）。</p>
+          <table class="cmp-table">
+            <thead><tr><th>排名</th><th>版本</th><th>空间占用</th><th>Hook 层数</th><th>16文件吞吐</th><th>总分</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      } catch (err) {
+        $("versionsModalBody").textContent = err.message;
+      }
+    });
+    $("closeVersionsModalBtn").addEventListener("click", () => $("versionsModal").classList.add("hidden"));
 
     // Media grid interactions & drag reorder
     for (const gridId of ["photoGrid", "videoGrid"]) {

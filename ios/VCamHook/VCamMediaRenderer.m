@@ -518,4 +518,73 @@ static CGImagePropertyOrientation VCamOrientationFromPreferredTransform(CGAffine
     if (completion) completion(ok);
 }
 
+- (nullable UIImage *)currentPreviewUIImage {
+    VCamQueueStore *store = [VCamQueueStore sharedStore];
+    if (!store.isEnabled) {
+        return nil;
+    }
+    NSData *jpegData = [store currentPhotoJPEGData];
+    if (jpegData.length == 0) {
+        return nil;
+    }
+    CIImage *src = [CIImage imageWithData:jpegData];
+    if (!src) {
+        return [UIImage imageWithData:jpegData];
+    }
+    CGRect ext = src.extent;
+    if (CGRectIsEmpty(ext) || CGRectIsInfinite(ext)) {
+        return [UIImage imageWithData:jpegData];
+    }
+    CIImage *img = [src imageByApplyingTransform:CGAffineTransformMakeTranslation(-ext.origin.x, -ext.origin.y)];
+    if (store.mirror) {
+        img = [img imageByApplyingTransform:CGAffineTransformMakeScale(-1.0, 1.0)];
+        CGRect me = img.extent;
+        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-me.origin.x, -me.origin.y)];
+    }
+    NSInteger normRot = ((store.rotation % 360) + 360) % 360;
+    if (normRot != 0) {
+        CGFloat rad = -(CGFloat)normRot * (CGFloat)M_PI / 180.0;
+        img = [img imageByApplyingTransform:CGAffineTransformMakeRotation(rad)];
+        CGRect re = img.extent;
+        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-re.origin.x, -re.origin.y)];
+    }
+    CGImageRef cgImg = [self.ciContext createCGImage:img fromRect:img.extent];
+    if (!cgImg) {
+        return [UIImage imageWithData:jpegData];
+    }
+    UIImage *outImg = [UIImage imageWithCGImage:cgImg];
+    CGImageRelease(cgImg);
+    return outImg;
+}
+
+- (nullable CMSampleBufferRef)createSilentAudioSampleBufferFromOriginal:(CMSampleBufferRef)originalAudioSampleBuffer CF_RETURNS_RETAINED {
+    if (!originalAudioSampleBuffer) {
+        return NULL;
+    }
+    CMItemCount numSamples = CMSampleBufferGetNumSamples(originalAudioSampleBuffer);
+    CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(originalAudioSampleBuffer);
+    CMBlockBufferRef origBlock = CMSampleBufferGetDataBuffer(originalAudioSampleBuffer);
+    if (!fmt || !origBlock || numSamples <= 0) {
+        return NULL;
+    }
+    size_t bufSize = CMBlockBufferGetDataLength(origBlock);
+    if (bufSize == 0) {
+        return NULL;
+    }
+    CMBlockBufferRef silentBlock = NULL;
+    if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, bufSize, kCFAllocatorDefault, NULL, 0, bufSize, kCMBlockBufferAssureMemoryNowFlag, &silentBlock) != noErr || !silentBlock) {
+        return NULL;
+    }
+    CMBlockBufferFillDataBytes(0, silentBlock, 0, bufSize);
+
+    CMSampleTimingInfo timing = kCMTimingInfoInvalid;
+    CMSampleBufferGetSampleTimingInfo(originalAudioSampleBuffer, 0, &timing);
+    size_t sampleSize = bufSize / (size_t)numSamples;
+
+    CMSampleBufferRef outSB = NULL;
+    CMSampleBufferCreateReady(kCFAllocatorDefault, silentBlock, fmt, numSamples, 1, &timing, 1, &sampleSize, &outSB);
+    CFRelease(silentBlock);
+    return outSB;
+}
+
 @end

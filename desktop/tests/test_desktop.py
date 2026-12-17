@@ -9,6 +9,7 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -31,6 +32,8 @@ from media_utils import (  # noqa: E402
 )
 from qr_generator import encode_qr_matrix, generate_qr_svg  # noqa: E402
 from storage import StorageManager  # noqa: E402
+from usb_tunnel import list_usb_devices, pack_usbmux_packet, read_usbmux_packet  # noqa: E402
+from watch_folder import WatchFolderService  # noqa: E402
 
 
 def _make_jpeg_bytes(width: int = 80, height: int = 40, exif_orientation: int | None = None) -> bytes:
@@ -374,6 +377,133 @@ class DiscoveryServerTests(unittest.TestCase):
                     self.assertEqual(resp["port"], cfg_mgr.get_config().server_port)
             finally:
                 server.stop()
+
+
+class FlagshipUpgradesTests(unittest.TestCase):
+    def test_usbmuxd_client_and_offline_fallback(self) -> None:
+        # Offline fallback when no usbmuxd is listening
+        offline = list_usb_devices(host="127.0.0.1", port=1, timeout=0.2)
+        self.assertFalse(offline["usbmuxd_reachable"])
+        self.assertEqual(offline["devices"], [])
+
+        # Mock local usbmuxd TCP server
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(2)
+        port = srv.getsockname()[1]
+        stop_ev = threading.Event()
+
+        def serve() -> None:
+            srv.settimeout(0.2)
+            while not stop_ev.is_set():
+                try:
+                    cli, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with cli:
+                    tag, req = read_usbmux_packet(cli)
+                    if req.get("MessageType") == "ListDevices":
+                        cli.sendall(
+                            pack_usbmux_packet(
+                                tag,
+                                {
+                                    "DeviceList": [
+                                        {
+                                            "DeviceID": 3,
+                                            "MessageType": "Attached",
+                                            "Properties": {
+                                                "ConnectionType": "USB",
+                                                "ProductID": 4776,
+                                                "SerialNumber": "IPHONE162USB",
+                                            },
+                                        }
+                                    ]
+                                },
+                            )
+                        )
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        try:
+            res = list_usb_devices(host="127.0.0.1", port=port, timeout=1.0)
+            self.assertTrue(res["usbmuxd_reachable"])
+            self.assertEqual(len(res["devices"]), 1)
+            self.assertEqual(res["devices"][0]["serial"], "IPHONE162USB")
+        finally:
+            stop_ev.set()
+            srv.close()
+            t.join(timeout=1.0)
+
+    def test_watch_folder_dedup_and_simulator_debounce(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            watch_dir = tmp_path / "watch"
+            (watch_dir / "SKU_100").mkdir(parents=True)
+            (watch_dir / "SKU_100" / "10.jpg").write_bytes(_make_jpeg_bytes(60, 60))
+            (watch_dir / "SKU_100" / "2.jpg").write_bytes(_make_jpeg_bytes(80, 80))
+            (watch_dir / "SKU_100" / "1.jpg").write_bytes(_make_jpeg_bytes(100, 100))
+
+            app = create_app(
+                data_dir=tmp_path / "data",
+                log_dir=tmp_path / "logs",
+                enable_discovery=False,
+                enable_watch=False,
+            )
+            with TestClient(app) as client:
+                cfg_r = client.patch(
+                    "/api/watch/config",
+                    json={
+                        "watch_enabled": True,
+                        "watch_folder": str(watch_dir),
+                        "watch_create_subfolders": True,
+                    },
+                )
+                self.assertEqual(cfg_r.status_code, 200)
+
+                s1 = client.post("/api/watch/scan-now").json()
+                self.assertEqual(s1["imported"], 3)
+                # Repeated scan skips all 3 via SHA-256 dedup
+                s2 = client.post("/api/watch/scan-now").json()
+                self.assertEqual(s2["imported"], 0)
+                self.assertEqual(s2["skipped_duplicates"], 3)
+
+                prod = s2["state"]["manifest"]["product"]
+                self.assertEqual(prod["name"], "SKU_100")
+                self.assertEqual(
+                    [p["original_name"] for p in prod["photos"]],
+                    ["1.jpg", "2.jpg", "10.jpg"],
+                )
+
+                # Upload video to active SKU_100
+                client.post(
+                    f"/api/products/{prod['id']}/media",
+                    files=[("files", ("v1.mp4", _make_synthetic_mp4(), "video/mp4"))],
+                )
+
+                # Simulator capture debounce test (default 450ms)
+                c1 = client.post("/api/sim/capture").json()
+                self.assertTrue(c1["accepted"])
+                self.assertEqual(c1["shot_index"], 0)
+                self.assertEqual(c1["photo_cursor"], 1)
+
+                c2 = client.post("/api/sim/capture").json()
+                self.assertFalse(c2["accepted"])
+                self.assertTrue(c2["debounced"])
+                self.assertEqual(c2["photo_cursor"], 1)
+
+                rec = client.post("/api/sim/record").json()
+                self.assertTrue(rec["accepted"])
+
+                # Mobile remote & versions comparison endpoints
+                mob = client.get("/mobile")
+                self.assertEqual(mob.status_code, 200)
+                self.assertIn("VCamSync", mob.text)
+
+                cmp_resp = client.get("/api/versions/comparison")
+                self.assertEqual(cmp_resp.status_code, 200)
+                self.assertIn("winner_id", cmp_resp.json())
 
 
 if __name__ == "__main__":

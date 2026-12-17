@@ -12,6 +12,59 @@ static const void *kVCamPhotoUIImageKey = &kVCamPhotoUIImageKey;
 static const void *kVCamMovieProxyKey = &kVCamMovieProxyKey;
 static const void *kVCamWriterStartTimeKey = &kVCamWriterStartTimeKey;
 static const void *kVCamWriterRecordingActiveKey = &kVCamWriterRecordingActiveKey;
+static const void *kVCamAudioProxyKey = &kVCamAudioProxyKey;
+static const void *kVCamPickerProxyKey = &kVCamPickerProxyKey;
+static const void *kVCamPreviewOverlayKey = &kVCamPreviewOverlayKey;
+
+static NSHashTable<AVCaptureVideoPreviewLayer *> *vcam_previewLayers = nil;
+static NSLock *vcam_previewLock = nil;
+
+static void vcam_refreshPreviewOverlay(AVCaptureVideoPreviewLayer *layer) {
+    if (!layer) return;
+    dispatch_block_t work = ^{
+        VCamQueueStore *store = [VCamQueueStore sharedStore];
+        BOOL shouldShow = store.isEnabled && (store.photoCount > 0 || store.videoCount > 0);
+        CALayer *overlay = objc_getAssociatedObject(layer, kVCamPreviewOverlayKey);
+        UIImage *img = shouldShow ? [[VCamMediaRenderer sharedRenderer] currentPreviewUIImage] : nil;
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (shouldShow && img && img.CGImage) {
+            if (!overlay) {
+                overlay = [CALayer layer];
+                overlay.zPosition = 999.0;
+                overlay.backgroundColor = [UIColor blackColor].CGColor;
+                objc_setAssociatedObject(layer, kVCamPreviewOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (overlay.superlayer != layer) {
+                [layer addSublayer:overlay];
+            }
+            overlay.frame = layer.bounds;
+            overlay.contentsGravity = [store.fillMode isEqualToString:@"fit"] ? kCAGravityResizeAspect : kCAGravityResizeAspectFill;
+            overlay.masksToBounds = YES;
+            overlay.contents = (__bridge id)img.CGImage;
+            overlay.hidden = NO;
+        } else if (overlay) {
+            overlay.hidden = YES;
+        }
+        [CATransaction commit];
+    };
+    if ([NSThread isMainThread]) {
+        work();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), work);
+    }
+}
+
+static void vcam_refreshAllPreviewOverlays(void) {
+    if (!vcam_previewLock || !vcam_previewLayers) return;
+    [vcam_previewLock lock];
+    NSArray<AVCaptureVideoPreviewLayer *> *layers = [vcam_previewLayers allObjects];
+    [vcam_previewLock unlock];
+    for (AVCaptureVideoPreviewLayer *layer in layers) {
+        vcam_refreshPreviewOverlay(layer);
+    }
+}
 
 static void vcam_swizzleMethod(Class cls, SEL origSel, SEL swizSel, BOOL isClassMethod) {
     if (!cls || !origSel || !swizSel) return;
@@ -498,6 +551,178 @@ didFinishRecordingToOutputFileAtURL:(NSURL *)outputFileURL
 
 @end
 
+#pragma mark - Audio Mute, PreviewLayer Overlay & UIImagePicker Hooks
+
+@interface VCamAudioDelegateProxy : NSObject <AVCaptureAudioDataOutputSampleBufferDelegate>
+@property (nonatomic, weak) id<AVCaptureAudioDataOutputSampleBufferDelegate> target;
+@end
+
+@implementation VCamAudioDelegateProxy
+
+- (BOOL)respondsToSelector:(SEL)aSelector {
+    if (aSelector == @selector(captureOutput:didOutputSampleBuffer:fromConnection:)) {
+        return YES;
+    }
+    return [super respondsToSelector:aSelector] || [self.target respondsToSelector:aSelector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)aSelector {
+    id t = self.target;
+    if ([t respondsToSelector:aSelector]) return t;
+    return [super forwardingTargetForSelector:aSelector];
+}
+
+- (void)captureOutput:(AVCaptureOutput *)output
+didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
+       fromConnection:(AVCaptureConnection *)connection {
+    id<AVCaptureAudioDataOutputSampleBufferDelegate> target = self.target;
+    if (!target || ![target respondsToSelector:@selector(captureOutput:didOutputSampleBuffer:fromConnection:)]) {
+        return;
+    }
+    VCamQueueStore *store = [VCamQueueStore sharedStore];
+    if (store.isRecordingVideo && store.isEnabled && [store currentVideoURL] != nil) {
+        CMSampleBufferRef silent = [[VCamMediaRenderer sharedRenderer] createSilentAudioSampleBufferFromOriginal:sampleBuffer];
+        if (silent) {
+            [target captureOutput:output didOutputSampleBuffer:silent fromConnection:connection];
+            CFRelease(silent);
+            return;
+        }
+    }
+    [target captureOutput:output didOutputSampleBuffer:sampleBuffer fromConnection:connection];
+}
+
+@end
+
+@interface AVCaptureAudioDataOutput (VCamHook)
+@end
+
+@implementation AVCaptureAudioDataOutput (VCamHook)
+
+- (void)vcam_setAudioSampleBufferDelegate:(id<AVCaptureAudioDataOutputSampleBufferDelegate>)delegate
+                                    queue:(dispatch_queue_t)queue {
+    if (!delegate) {
+        objc_setAssociatedObject(self, kVCamAudioProxyKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self vcam_setAudioSampleBufferDelegate:nil queue:queue];
+        return;
+    }
+    VCamAudioDelegateProxy *proxy = [[VCamAudioDelegateProxy alloc] init];
+    proxy.target = delegate;
+    objc_setAssociatedObject(self, kVCamAudioProxyKey, proxy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self vcam_setAudioSampleBufferDelegate:proxy queue:queue];
+}
+
+@end
+
+@interface AVCaptureVideoPreviewLayer (VCamHook)
+@end
+
+@implementation AVCaptureVideoPreviewLayer (VCamHook)
+
+- (void)vcam_registerPreviewLayer {
+    if (!vcam_previewLock || !vcam_previewLayers) return;
+    [vcam_previewLock lock];
+    [vcam_previewLayers addObject:self];
+    [vcam_previewLock unlock];
+}
+
+- (void)vcam_setSession:(AVCaptureSession *)session {
+    [self vcam_setSession:session];
+    [self vcam_registerPreviewLayer];
+    vcam_refreshPreviewOverlay(self);
+}
+
+- (void)vcam_layoutSublayers {
+    [self vcam_layoutSublayers];
+    [self vcam_registerPreviewLayer];
+    vcam_refreshPreviewOverlay(self);
+}
+
+@end
+
+@interface VCamPickerDelegateProxy : NSObject <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@property (nonatomic, weak) id<UIImagePickerControllerDelegate, UINavigationControllerDelegate> target;
+@end
+
+@implementation VCamPickerDelegateProxy
+
+- (BOOL)respondsToSelector:(SEL)aSelector {
+    if (aSelector == @selector(imagePickerController:didFinishPickingMediaWithInfo:)) {
+        return [self.target respondsToSelector:aSelector];
+    }
+    return [super respondsToSelector:aSelector] || [self.target respondsToSelector:aSelector];
+}
+
+- (id)forwardingTargetForSelector:(SEL)aSelector {
+    id t = self.target;
+    if ([t respondsToSelector:aSelector]) return t;
+    return [super forwardingTargetForSelector:aSelector];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker
+didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
+    id<UIImagePickerControllerDelegate, UINavigationControllerDelegate> target = self.target;
+    if (!target || ![target respondsToSelector:@selector(imagePickerController:didFinishPickingMediaWithInfo:)]) {
+        return;
+    }
+
+    VCamQueueStore *store = [VCamQueueStore sharedStore];
+    if (picker.sourceType == UIImagePickerControllerSourceTypeCamera && store.isEnabled) {
+        NSString *mediaType = [info[UIImagePickerControllerMediaType] isKindOfClass:[NSString class]] ? info[UIImagePickerControllerMediaType] : @"public.image";
+        if ([mediaType isEqualToString:@"public.movie"]) {
+            NSURL *movieURL = info[UIImagePickerControllerMediaURL];
+            if (movieURL && [store currentVideoURL] != nil) {
+                [[VCamMediaRenderer sharedRenderer] replaceRecordedVideoAtURL:movieURL
+                                                             recordedDuration:kCMTimeInvalid
+                                                                         mode:store.videoReplaceMode
+                                                                   completion:^(BOOL replaced) {
+                    if (replaced) {
+                        [store advanceVideoCursorWithReason:@"picker_video_recorded"];
+                    }
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [target imagePickerController:picker didFinishPickingMediaWithInfo:info];
+                    });
+                }];
+                return;
+            }
+        } else {
+            UIImage *repImage = [[VCamMediaRenderer sharedRenderer] currentPreviewUIImage];
+            if (repImage) {
+                NSMutableDictionary *mutInfo = [info mutableCopy];
+                mutInfo[UIImagePickerControllerOriginalImage] = repImage;
+                if (mutInfo[UIImagePickerControllerEditedImage]) {
+                    mutInfo[UIImagePickerControllerEditedImage] = repImage;
+                }
+                [store advancePhotoCursorWithReason:@"picker_photo_captured"];
+                [target imagePickerController:picker didFinishPickingMediaWithInfo:mutInfo];
+                return;
+            }
+        }
+    }
+
+    [target imagePickerController:picker didFinishPickingMediaWithInfo:info];
+}
+
+@end
+
+@interface UIImagePickerController (VCamHook)
+@end
+
+@implementation UIImagePickerController (VCamHook)
+
+- (void)vcam_setPickerDelegate:(id<UINavigationControllerDelegate, UIImagePickerControllerDelegate>)delegate {
+    if (!delegate || ![self isKindOfClass:[UIImagePickerController class]]) {
+        objc_setAssociatedObject(self, kVCamPickerProxyKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self vcam_setPickerDelegate:delegate];
+        return;
+    }
+    VCamPickerDelegateProxy *proxy = [[VCamPickerDelegateProxy alloc] init];
+    proxy.target = delegate;
+    objc_setAssociatedObject(self, kVCamPickerProxyKey, proxy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self vcam_setPickerDelegate:proxy];
+}
+
+@end
+
 #pragma mark - Hook Installer
 
 @implementation VCamAVFoundationHook
@@ -505,6 +730,15 @@ didFinishRecordingToOutputFileAtURL:(NSURL *)outputFileURL
 + (void)installHooks {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
+        vcam_previewLayers = [NSHashTable weakObjectsHashTable];
+        vcam_previewLock = [[NSLock alloc] init];
+        [[NSNotificationCenter defaultCenter] addObserverForName:VCamQueueStoreDidChangeNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification * _Nonnull note) {
+            (void)note;
+            vcam_refreshAllPreviewOverlays();
+        }];
         vcam_swizzleMethod(
             [AVCaptureVideoDataOutput class],
             @selector(setSampleBufferDelegate:queue:),
@@ -604,6 +838,30 @@ didFinishRecordingToOutputFileAtURL:(NSURL *)outputFileURL
             [AVAssetWriterInputPixelBufferAdaptor class],
             @selector(appendPixelBuffer:withPresentationTime:),
             @selector(vcam_appendPixelBuffer:withPresentationTime:),
+            NO
+        );
+        vcam_swizzleMethod(
+            [AVCaptureAudioDataOutput class],
+            @selector(setSampleBufferDelegate:queue:),
+            @selector(vcam_setAudioSampleBufferDelegate:queue:),
+            NO
+        );
+        vcam_swizzleMethod(
+            [AVCaptureVideoPreviewLayer class],
+            @selector(setSession:),
+            @selector(vcam_setSession:),
+            NO
+        );
+        vcam_swizzleMethod(
+            [AVCaptureVideoPreviewLayer class],
+            @selector(layoutSublayers),
+            @selector(vcam_layoutSublayers),
+            NO
+        );
+        vcam_swizzleMethod(
+            [UIImagePickerController class],
+            @selector(setDelegate:),
+            @selector(vcam_setPickerDelegate:),
             NO
         );
     });

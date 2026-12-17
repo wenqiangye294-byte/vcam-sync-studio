@@ -33,6 +33,11 @@ class AppConfig(BaseModel):
     rotation: Literal[0, 90, 180, 270] = 0
     mirror: bool = False
     video_replace_mode: Literal["full", "trim", "frames"] = "full"
+    capture_debounce_ms: int = Field(default=450, ge=0, le=5000)
+    keepalive_audio: bool = False
+    watch_enabled: bool = False
+    watch_folder: str = ""
+    watch_create_subfolders: bool = True
 
 
 class ConfigManager:

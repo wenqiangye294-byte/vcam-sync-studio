@@ -1,0 +1,21 @@
+{
+  "id": "v1_container_mirror",
+  "version": "V1",
+  "name": "V1 离线沙盒拷贝镜像版（稳态基线）",
+  "tagline": "独立文件全量拷贝进目标 App 沙盒缓存，离线抗杀后台强，磁盘占用随 App 数线性增长",
+  "storage_model": "full_copy_per_app",
+  "storage_multiplier_formula": "1 + N_apps",
+  "transport": "Wi-Fi LAN (HTTP + WebSocket)",
+  "requires_background_keepalive": false,
+  "hook_layers": 5,
+  "zero_drag_watch": false,
+  "capture_debounce": false,
+  "strengths": [
+    "目标 App 无需访问局域网或回环端口，完全离线可用",
+    "即使 VCamSync 被 iOS 杀掉后台，目标 App 仍可继续拍照替换"
+  ],
+  "tradeoffs": [
+    "每多绑定 1 个目标 App 磁盘占用翻倍（1+N 份副本）",
+    "缺少 PreviewLayer 预览层兜底与连拍防抖，大视频拷贝较慢"
+  ]
+}

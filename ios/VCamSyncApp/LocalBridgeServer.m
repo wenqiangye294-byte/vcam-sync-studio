@@ -124,6 +124,58 @@
         [buf appendBytes:tmp length:(NSUInteger)n];
     }
 
+    if ([requestLine containsString:@"GET /api/hook/manifest"]) {
+        NSString *qPath = [VCamMasterDirectory stringByAppendingPathComponent:VCamQueueFilename];
+        NSData *qData = [NSData dataWithContentsOfFile:qPath] ?: [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+        NSString *hdr = [NSString stringWithFormat:@"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", (unsigned long)qData.length];
+        NSMutableData *outData = [[hdr dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        [outData appendData:qData];
+        send(clientFD, outData.bytes, outData.length, 0);
+        close(clientFD);
+        return;
+    }
+
+    if ([requestLine containsString:@"GET /api/hook/current.jpg"]) {
+        NSString *qPath = [VCamMasterDirectory stringByAppendingPathComponent:VCamQueueFilename];
+        NSString *sPath = [VCamMasterDirectory stringByAppendingPathComponent:VCamStateFilename];
+        NSData *qData = [NSData dataWithContentsOfFile:qPath];
+        NSData *sData = [NSData dataWithContentsOfFile:sPath];
+        NSData *imgData = nil;
+        if (qData) {
+            id qParsed = [NSJSONSerialization JSONObjectWithData:qData options:0 error:nil];
+            if ([qParsed isKindOfClass:[NSDictionary class]]) {
+                NSDictionary *prod = [qParsed[@"product"] isKindOfClass:[NSDictionary class]] ? qParsed[@"product"] : nil;
+                NSArray *photos = [prod[@"photos"] isKindOfClass:[NSArray class]] ? prod[@"photos"] : @[];
+                NSInteger cursor = [prod[@"photo_cursor"] integerValue];
+                if (sData) {
+                    id sParsed = [NSJSONSerialization JSONObjectWithData:sData options:0 error:nil];
+                    if ([sParsed isKindOfClass:[NSDictionary class]] && [sParsed[@"revision"] integerValue] == [qParsed[@"revision"] integerValue]) {
+                        cursor = [sParsed[@"photo_cursor"] integerValue];
+                    }
+                }
+                if (photos.count > 0) {
+                    NSInteger idx = MAX(0, MIN(cursor, (NSInteger)photos.count - 1));
+                    NSString *fn = photos[(NSUInteger)idx][@"filename"];
+                    if ([fn isKindOfClass:[NSString class]] && fn.length > 0) {
+                        NSString *mediaPath = [[VCamMasterDirectory stringByAppendingPathComponent:VCamMediaSubdir] stringByAppendingPathComponent:fn];
+                        imgData = [NSData dataWithContentsOfFile:mediaPath];
+                    }
+                }
+            }
+        }
+        if (imgData.length > 0) {
+            NSString *hdr = [NSString stringWithFormat:@"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n", (unsigned long)imgData.length];
+            NSMutableData *outData = [[hdr dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+            [outData appendData:imgData];
+            send(clientFD, outData.bytes, outData.length, 0);
+        } else {
+            const char *notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send(clientFD, notFound, strlen(notFound), 0);
+        }
+        close(clientFD);
+        return;
+    }
+
     if ([requestLine containsString:@"POST /api/hook/event"] && contentLength > 0 && buf.length >= bodyStart + (NSUInteger)contentLength) {
         NSData *bodyData = [buf subdataWithRange:NSMakeRange(bodyStart, (NSUInteger)contentLength)];
         id parsed = [NSJSONSerialization JSONObjectWithData:bodyData options:0 error:nil];

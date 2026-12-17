@@ -1,6 +1,7 @@
 #import "SyncManager.h"
 #import "AppContainerMirror.h"
 #import "../shared/VCamProtocol.h"
+#import <AVFoundation/AVFoundation.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <UIKit/UIKit.h>
 #import <arpa/inet.h>
@@ -56,6 +57,8 @@ static NSString *vcam_sha256_file(NSString *path) {
 @property (nonatomic, assign) NSInteger reconnectAttempt;
 @property (nonatomic, assign) BOOL manualDisconnect;
 @property (nonatomic, strong) NSTimer *pingTimer;
+@property (nonatomic, strong) AVAudioPlayer *keepalivePlayer;
+@property (nonatomic, assign) BOOL keepaliveAudioEnabled;
 @end
 
 @implementation SyncManager
@@ -93,10 +96,68 @@ static NSString *vcam_sha256_file(NSString *path) {
             [ud synchronize];
         }
         _statusText = [self hasConfiguration] ? @"等待连接电脑..." : @"未配对电脑，请扫码或搜索";
+        _keepaliveAudioEnabled = [ud boolForKey:@"vcam_keepalive_audio"];
 
         [self loadLocalCachedManifestAndState];
+        if (_keepaliveAudioEnabled) {
+            [self applyKeepaliveAudio:YES];
+        }
     }
     return self;
+}
+
++ (NSData *)buildSilentWavOneSecond {
+    uint32_t sampleRate = 8000;
+    uint32_t dataBytes = sampleRate * 2;
+    uint32_t totalBytes = 44 + dataBytes;
+    NSMutableData *wav = [NSMutableData dataWithLength:totalBytes];
+    uint8_t *b = wav.mutableBytes;
+    memcpy(b, "RIFF", 4);
+    uint32_t chunkSize = totalBytes - 8;
+    memcpy(b + 4, &chunkSize, 4);
+    memcpy(b + 8, "WAVEfmt ", 8);
+    uint32_t subchunk1 = 16;
+    uint16_t audioFmt = 1, channels = 1, bits = 16;
+    uint32_t byteRate = sampleRate * 2;
+    uint16_t blockAlign = 2;
+    memcpy(b + 16, &subchunk1, 4);
+    memcpy(b + 20, &audioFmt, 2);
+    memcpy(b + 22, &channels, 2);
+    memcpy(b + 24, &sampleRate, 4);
+    memcpy(b + 28, &byteRate, 4);
+    memcpy(b + 32, &blockAlign, 2);
+    memcpy(b + 34, &bits, 2);
+    memcpy(b + 36, "data", 4);
+    memcpy(b + 40, &dataBytes, 4);
+    return wav;
+}
+
+- (void)applyKeepaliveAudio:(BOOL)enabled {
+    if (enabled) {
+        if (self.keepalivePlayer && self.keepalivePlayer.isPlaying) return;
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryPlayback
+                 withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                       error:nil];
+        [session setActive:YES error:nil];
+        NSData *wav = [SyncManager buildSilentWavOneSecond];
+        self.keepalivePlayer = [[AVAudioPlayer alloc] initWithData:wav error:nil];
+        self.keepalivePlayer.numberOfLoops = -1;
+        self.keepalivePlayer.volume = 0.0f;
+        [self.keepalivePlayer prepareToPlay];
+        [self.keepalivePlayer play];
+    } else {
+        [self.keepalivePlayer stop];
+        self.keepalivePlayer = nil;
+    }
+}
+
+- (void)setKeepaliveAudioEnabled:(BOOL)enabled {
+    self.keepaliveAudioEnabled = enabled;
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:@"vcam_keepalive_audio"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self applyKeepaliveAudio:enabled];
+    [self notifyUI];
 }
 
 - (void)loadLocalCachedManifestAndState {
@@ -436,6 +497,14 @@ didOpenWithProtocol:(NSString *)protocol {
 
         self.currentManifest = manifest;
         self.currentState = newState;
+        if (manifest[@"keepalive_audio"] != nil) {
+            BOOL wantKeepalive = [manifest[@"keepalive_audio"] boolValue];
+            if (wantKeepalive != self.keepaliveAudioEnabled) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self setKeepaliveAudioEnabled:wantKeepalive];
+                });
+            }
+        }
 
         [[AppContainerMirror sharedMirror] mirrorMasterStoreToSelectedAppsError:nil];
 

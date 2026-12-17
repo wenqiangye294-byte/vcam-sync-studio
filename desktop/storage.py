@@ -333,6 +333,16 @@ class StorageManager:
             ).fetchone()
             return dict(row) if row else None
 
+    def find_media_by_sha256(
+        self, product_id: str, sha256: str
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM media_items WHERE product_id = ? AND sha256 = ? LIMIT 1",
+                (product_id, sha256),
+            ).fetchone()
+            return dict(row) if row else None
+
     def add_media(
         self,
         *,
@@ -695,6 +705,8 @@ class StorageManager:
                 "loop_photos": cfg.loop_photos,
                 "loop_videos": cfg.loop_videos,
                 "video_replace_mode": cfg.video_replace_mode,
+                "capture_debounce_ms": cfg.capture_debounce_ms,
+                "keepalive_audio": cfg.keepalive_audio,
                 "product": {
                     "id": prod["id"],
                     "name": prod["name"],

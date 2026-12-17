@@ -18,6 +18,9 @@ extern NSString *const VCamSyncDidUpdateNotification;
 @property (nonatomic, readonly, copy) NSString *statusText;
 @property (nonatomic, readonly, strong, nullable) NSDictionary *currentManifest;
 @property (nonatomic, readonly, strong, nullable) NSDictionary *currentState;
+@property (nonatomic, readonly) BOOL keepaliveAudioEnabled;
+
+- (void)setKeepaliveAudioEnabled:(BOOL)enabled;
 
 - (BOOL)hasConfiguration;
 - (BOOL)parseAndApplyPairingURL:(NSString *)urlString;

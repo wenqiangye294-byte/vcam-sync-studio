@@ -25,7 +25,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -39,6 +39,8 @@ from media_utils import (
 )
 from qr_generator import generate_qr_svg
 from storage import StorageManager
+from usb_tunnel import USBTunnelManager
+from watch_folder import WatchFolderService
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -91,8 +93,22 @@ class QueueSettingsRequest(BaseModel):
     rotation: Literal[0, 90, 180, 270] | None = None
     mirror: bool | None = None
     video_replace_mode: Literal["full", "trim", "frames"] | None = None
+    capture_debounce_ms: int | None = None
+    keepalive_audio: bool | None = None
     photo_cursor: int | None = None
     video_cursor: int | None = None
+
+
+class WatchConfigRequest(BaseModel):
+    watch_enabled: bool | None = None
+    watch_folder: str | None = None
+    watch_create_subfolders: bool | None = None
+
+
+class USBTunnelStartRequest(BaseModel):
+    local_port: int = 18761
+    remote_port: int = 18765
+    device_id: int | None = None
 
 
 class QueueStepRequest(BaseModel):
@@ -267,6 +283,9 @@ def create_app(
     log_dir: Path | None = None,
     discovery_port: int | None = None,
     enable_discovery: bool = True,
+    enable_watch: bool = True,
+    usbmux_host: str = "127.0.0.1",
+    usbmux_port: int = 27015,
 ) -> FastAPI:
     config_manager = ConfigManager(data_dir=data_dir, log_dir=log_dir)
     _configure_logging(config_manager.log_dir)
@@ -278,18 +297,37 @@ def create_app(
     storage = StorageManager(config_manager.data_dir)
     hub = ConnectionHub()
     discovery_server = DiscoveryServer(config_manager, port=discovery_port)
+    usb_tunnel = USBTunnelManager(usbmux_host=usbmux_host, usbmux_port=usbmux_port)
+    loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
+    sim_last_capture: dict[str, float] = {"ms": 0.0}
+
+    def _on_watch_imported(_count: int, _summary: str) -> None:
+        lp = loop_holder.get("loop")
+        if lp is not None and not lp.is_closed():
+            asyncio.run_coroutine_threadsafe(_notify_manifest_change(), lp)
+
+    watch_service = WatchFolderService(
+        config_manager, storage, on_imported=_on_watch_imported
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        loop_holder["loop"] = asyncio.get_running_loop()
         if enable_discovery:
             discovery_server.start()
+        if enable_watch:
+            watch_service.start()
         try:
             yield
         finally:
+            if enable_watch:
+                watch_service.stop()
+            usb_tunnel.stop_tunnel()
             if enable_discovery:
                 discovery_server.stop()
+            loop_holder["loop"] = None
 
-    app = FastAPI(title="VCam Sync Studio", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="VCam Sync Studio", version="2.0.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -304,6 +342,8 @@ def create_app(
     app.state.storage = storage
     app.state.hub = hub
     app.state.discovery_server = discovery_server
+    app.state.usb_tunnel = usb_tunnel
+    app.state.watch_service = watch_service
 
     def _effective_port(request: Request | None = None) -> int:
         cfg = config_manager.get_config()
@@ -350,6 +390,8 @@ def create_app(
             "devices": devices,
             "events": storage.list_events(limit=40),
             "network": _build_network_payload(devices, request=request),
+            "watch": watch_service.status(),
+            "usb": usb_tunnel.cached_status(),
         }
 
     async def _notify_manifest_change(*, force_sync: bool = False) -> None:
@@ -683,6 +725,198 @@ def create_app(
         storage.record_event("pc", "force_push", f"手动推送最新队列到手机 (v{rev})")
         await _notify_manifest_change(force_sync=True)
         return {"ok": True, "revision": rev, "state": await _build_full_state()}
+
+    @app.get("/api/usb/status")
+    async def get_usb_status() -> dict[str, Any]:
+        return usb_tunnel.status()
+
+    @app.post("/api/usb/tunnel/start")
+    async def start_usb_tunnel(body: USBTunnelStartRequest | None = None) -> dict[str, Any]:
+        req = body or USBTunnelStartRequest()
+        st = usb_tunnel.start_tunnel(
+            local_port=req.local_port,
+            remote_port=req.remote_port,
+            device_id=req.device_id,
+        )
+        await _notify_ui_only()
+        return st
+
+    @app.post("/api/usb/tunnel/stop")
+    async def stop_usb_tunnel() -> dict[str, Any]:
+        st = usb_tunnel.stop_tunnel()
+        await _notify_ui_only()
+        return st
+
+    @app.get("/api/watch/status")
+    async def get_watch_status() -> dict[str, Any]:
+        return watch_service.status()
+
+    @app.patch("/api/watch/config")
+    async def patch_watch_config(body: WatchConfigRequest) -> dict[str, Any]:
+        patch = body.model_dump(exclude_none=True)
+        if "watch_folder" in patch:
+            patch["watch_folder"] = patch["watch_folder"].strip().strip('"').strip("'")
+        if patch:
+            config_manager.update_config(patch)
+            storage.record_event("pc", "watch_config", "已更新文件夹自动监听设置")
+        res = {"watch": watch_service.status(), "state": await _build_full_state()}
+        await _notify_ui_only()
+        return res
+
+    @app.post("/api/watch/scan-now")
+    async def scan_watch_now() -> dict[str, Any]:
+        res = watch_service.scan_once()
+        if res.get("error"):
+            raise HTTPException(status_code=400, detail=res["error"])
+        if res.get("imported", 0) > 0:
+            await _notify_manifest_change()
+        return {**res, "watch": watch_service.status(), "state": await _build_full_state()}
+
+    @app.post("/api/sim/capture")
+    async def sim_capture() -> dict[str, Any]:
+        cfg = config_manager.get_config()
+        active = storage.get_active_product()
+        photos = storage.list_media(active["id"], "photo")
+        now_ms = time.monotonic() * 1000.0
+        debounce_ms = int(cfg.capture_debounce_ms)
+        if sim_last_capture["ms"] > 0 and (now_ms - sim_last_capture["ms"]) < debounce_ms:
+            return {
+                "accepted": False,
+                "debounced": True,
+                "debounce_ms": debounce_ms,
+                "photo_cursor": active["photo_cursor"],
+                "state": await _build_full_state(),
+            }
+        sim_last_capture["ms"] = now_ms
+        shot_idx = int(active["photo_cursor"])
+        updated = storage.step_cursor(
+            active["id"], "photo", delta=1, loop=cfg.loop_photos, reset=False
+        )
+        new_cursor = updated["photo_cursor"] if updated else shot_idx
+        if photos:
+            storage.record_event(
+                "pc",
+                "sim_capture",
+                f"拍摄模拟器：输出第 {shot_idx + 1} 张照片并切至第 {new_cursor + 1} 张",
+            )
+            await _notify_manifest_change()
+        return {
+            "accepted": True,
+            "debounced": False,
+            "shot_index": shot_idx,
+            "photo_cursor": new_cursor,
+            "state": await _build_full_state(),
+        }
+
+    @app.post("/api/sim/record")
+    async def sim_record() -> dict[str, Any]:
+        cfg = config_manager.get_config()
+        active = storage.get_active_product()
+        videos = storage.list_media(active["id"], "video")
+        rec_idx = int(active["video_cursor"])
+        updated = storage.step_cursor(
+            active["id"], "video", delta=1, loop=cfg.loop_videos, reset=False
+        )
+        new_cursor = updated["video_cursor"] if updated else rec_idx
+        if videos:
+            storage.record_event(
+                "pc",
+                "sim_record",
+                f"拍摄模拟器：模拟长按录制替换第 {rec_idx + 1} 个视频",
+            )
+            await _notify_manifest_change()
+        return {
+            "accepted": True,
+            "recorded_index": rec_idx,
+            "video_cursor": new_cursor,
+            "state": await _build_full_state(),
+        }
+
+    @app.get("/api/versions/comparison")
+    async def get_versions_comparison() -> dict[str, Any]:
+        import json as _json
+
+        bench_file = BASE_DIR.parent / "benchmark_results.json"
+        if bench_file.exists():
+            try:
+                return _json.loads(bench_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        versions_dir = BASE_DIR.parent / "versions"
+        items = []
+        if versions_dir.exists():
+            for vd in sorted(p for p in versions_dir.iterdir() if p.is_dir()):
+                mp = vd / "version_meta.json"
+                if mp.exists():
+                    items.append({"meta": _json.loads(mp.read_text(encoding="utf-8"))})
+        return {"winner_id": "v3_hybrid_pro", "results": items}
+
+    @app.get("/mobile", response_class=HTMLResponse)
+    async def mobile_remote_page() -> str:
+        return """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>VCamSync 移动导播台</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; background:#0f172a; color:#f8fafc; padding:16px; }
+    .card { background:#1e293b; border-radius:14px; padding:14px; margin-bottom:14px; }
+    h1 { font-size:18px; margin:0 0 6px; }
+    .sub { font-size:13px; color:#94a3b8; }
+    .row { display:flex; gap:10px; margin-top:12px; }
+    button { flex:1; border:none; border-radius:10px; padding:13px 10px; font-size:15px; font-weight:700; color:#fff; background:#2563eb; cursor:pointer; }
+    button.sec { background:#334155; }
+    button.ok { background:#059669; }
+    select { width:100%; padding:10px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#fff; font-size:15px; margin-top:8px; }
+    img { width:100%; max-height:260px; object-fit:contain; border-radius:10px; background:#020617; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>VCamSync 移动导播台</h1>
+    <div class="sub" id="status">加载中...</div>
+    <select id="prodSelect"></select>
+    <div id="previewWrap"></div>
+    <div class="row">
+      <button class="sec" onclick="stepPhoto(-1)">上一张</button>
+      <button onclick="stepPhoto(1)">下一张</button>
+      <button class="sec" onclick="resetPhoto()">第 1 张</button>
+    </div>
+    <div class="row">
+      <button class="ok" id="toggleBtn" onclick="toggleEnable()">切换启停</button>
+      <button class="sec" onclick="pushNow()">推送到手机</button>
+    </div>
+  </div>
+  <script>
+    let curState = null;
+    async function load() {
+      const r = await fetch('/api/queue/state');
+      curState = await r.json();
+      const prod = curState.manifest.product;
+      const photos = prod.photos || [];
+      document.getElementById('status').textContent = `${prod.name} · 照片 ${photos.length ? (prod.photo_cursor+1)+'/'+photos.length : '0'} · 视频 ${(prod.videos||[]).length}`;
+      const sel = document.getElementById('prodSelect');
+      sel.innerHTML = curState.products.map(p => `<option value="${p.id}" ${p.id===prod.id?'selected':''}>${p.name} (图${p.photo_count}/视${p.video_count})</option>`).join('');
+      const cur = photos[prod.photo_cursor];
+      document.getElementById('previewWrap').innerHTML = cur ? `<img src="${cur.thumb_url || cur.url}" />` : '';
+      const tb = document.getElementById('toggleBtn');
+      tb.textContent = curState.config.enabled ? '虚拟相机：已开启' : '虚拟相机：已暂停';
+      tb.style.background = curState.config.enabled ? '#059669' : '#64748b';
+    }
+    document.getElementById('prodSelect').addEventListener('change', async (e) => {
+      await fetch(`/api/products/${encodeURIComponent(e.target.value)}/activate`, {method:'POST'});
+      load();
+    });
+    async function stepPhoto(d) { await fetch('/api/queue/step', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kind:'photo', delta:d})}); load(); }
+    async function resetPhoto() { await fetch('/api/queue/step', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kind:'photo', reset:true})}); load(); }
+    async function toggleEnable() { await fetch('/api/queue/settings', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled: !curState.config.enabled})}); load(); }
+    async function pushNow() { await fetch('/api/queue/push', {method:'POST'}); load(); }
+    load();
+    setInterval(load, 2500);
+  </script>
+</body>
+</html>"""
 
     @app.get("/api/sync/manifest")
     async def get_sync_manifest(request: Request) -> dict[str, Any]:

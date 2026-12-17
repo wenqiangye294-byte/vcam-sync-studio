@@ -171,7 +171,7 @@
     switch (section) {
         case 0: return 4;
         case 1: return 2;
-        case 2: return 5;
+        case 2: return 6;
         default: return 1;
     }
 }
@@ -259,10 +259,14 @@
             cell.textLabel.text = @"启用虚拟相机输出替换";
             sw.on = enabled;
             [sw addTarget:self action:@selector(onToggleEnabled:) forControlEvents:UIControlEventValueChanged];
-        } else {
+        } else if (indexPath.row == 4) {
             cell.textLabel.text = @"在拍照页面显示悬浮快捷控制条";
             sw.on = showHUD;
             [sw addTarget:self action:@selector(onToggleHUD:) forControlEvents:UIControlEventValueChanged];
+        } else {
+            cell.textLabel.text = @"后台静音保活（切 App 不断连）";
+            sw.on = sm.keepaliveAudioEnabled;
+            [sw addTarget:self action:@selector(onToggleKeepalive:) forControlEvents:UIControlEventValueChanged];
         }
         cell.accessoryView = sw;
         return cell;
@@ -283,6 +287,10 @@
 
 - (void)onToggleHUD:(UISwitch *)sw {
     [[SyncManager sharedManager] setHUDVisible:sw.isOn];
+}
+
+- (void)onToggleKeepalive:(UISwitch *)sw {
+    [[SyncManager sharedManager] setKeepaliveAudioEnabled:sw.isOn];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

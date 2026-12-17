@@ -1,0 +1,22 @@
+{
+  "id": "v3_hybrid_pro",
+  "version": "V3",
+  "name": "V3 APFS 零空间双通道 + 7 层全相机管线旗舰版",
+  "tagline": "融合 V1 离线抗杀后台与 V2 零空间占用：APFS clonefile 零拷贝镜像 + 回环热通道 + 7 层相机/预览/静音/选择器 Hook + 450ms 防连拍去抖",
+  "storage_model": "apfs_clonefile_cas_hybrid",
+  "storage_multiplier_formula": "1.0x (APFS CoW)",
+  "transport": "Wi-Fi + USB + APFS Clone + 127.0.0.1 Loopback",
+  "requires_background_keepalive": false,
+  "hook_layers": 7,
+  "zero_drag_watch": true,
+  "capture_debounce": true,
+  "strengths": [
+    "APFS clonefile 写时复制：镜像到多个目标 App 几乎 0 额外磁盘空间（1.0x）且毫秒级完成",
+    "离线与热通道双保险：伴侣在后台或被杀都不掉链子",
+    "覆盖 7 层全管线（VideoDataOutput / PreviewLayer / PhotoOutput / StillImage / MovieFileOutput / AssetWriter+Adaptor / Audio静音 / ImagePicker）",
+    "450ms 防连拍去抖，避免 App 同时触发预览抓拍和 PhotoOutput 导致一次快门连跳两张"
+  ],
+  "tradeoffs": [
+    "完整覆盖面带来稍高一点的代码复杂度（已通过模块化与单元测试覆盖）"
+  ]
+}

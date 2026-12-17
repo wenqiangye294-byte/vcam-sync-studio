@@ -28,6 +28,9 @@
       </button>
 
       <button type="button" class="btn btn-primary" id="pushSyncBtn">立即推送到手机</button>
+      <button type="button" class="btn btn-secondary" id="simOpenBtn">拍摄模拟器</button>
+      <button type="button" class="btn btn-secondary" id="versionsOpenBtn">5 版本选优</button>
+      <a class="btn btn-secondary" href="/mobile" target="_blank" style="text-decoration:none;">移动导播</a>
       <button type="button" class="btn btn-secondary" id="guideBtn">iOS 安装指南</button>
       <button type="button" class="btn btn-ghost-danger" id="shutdownBtn">退出服务</button>
     </div>
@@ -56,6 +59,27 @@
           <span>包含子文件夹内的素材</span>
         </label>
         <button type="button" class="btn btn-secondary btn-full" id="importFolderBtn">一键导入到当前商品</button>
+      </section>
+
+      <section class="import-box">
+        <div class="panel-head">
+          <div class="import-title">文件夹自动监听（无人值守）</div>
+          <label class="switch-pill">
+            <input type="checkbox" id="watchEnabledChk" />
+            <span>启用</span>
+          </label>
+        </div>
+        <p class="import-hint">开启后每 2.5s 自动扫描新图并去重推送到手机。</p>
+        <input type="text" id="watchFolderInput" placeholder="输入监听目录路径..." />
+        <div class="watch-btn-row">
+          <button type="button" class="btn btn-sm btn-secondary" id="watchSuggestBtn" title="使用主图工作台导出目录">匹配主图目录</button>
+          <button type="button" class="btn btn-sm btn-primary" id="watchScanNowBtn">立即扫描</button>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="watchSubfoldersChk" checked />
+          <span>按子文件夹自动新建商品包</span>
+        </label>
+        <div class="media-meta" id="watchStatusText">尚未开启自动监听</div>
       </section>
     </aside>
 
@@ -160,6 +184,15 @@
               <option value="270">顺时针 270°</option>
             </select>
           </label>
+          <label class="field-group">
+            <span>连拍防抖阈值（防一次快门跳两张）</span>
+            <select id="debounceSelect">
+              <option value="0">关闭 (0 ms)</option>
+              <option value="250">250 ms</option>
+              <option value="450">450 ms（推荐）</option>
+              <option value="800">800 ms</option>
+            </select>
+          </label>
           <label class="field-toggle">
             <input type="checkbox" id="mirrorChk" />
             <div>
@@ -200,6 +233,19 @@
               <button type="button" class="btn btn-sm btn-secondary" id="copyPairUrlBtn">复制</button>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div class="card-block">
+        <div class="panel-head">
+          <h2>USB 有线隧道（V4 融合）</h2>
+          <span class="count-pill" id="usbBadge">未连接</span>
+        </div>
+        <div class="device-sub" id="usbDetailText">检测到数据线直连 iPhone 时可一键建立高速有线通道。</div>
+        <div class="watch-btn-row">
+          <button type="button" class="btn btn-sm btn-secondary" id="usbRefreshBtn">检测 USB</button>
+          <button type="button" class="btn btn-sm btn-primary" id="usbStartBtn">开启隧道</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="usbStopBtn">停止</button>
         </div>
       </div>
 
@@ -301,6 +347,33 @@
           </ul>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="simModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>虚拟相机拍摄模拟器（V3 旗舰验证）</h3>
+        <button type="button" class="close-btn" id="closeSimModalBtn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="sim-stage" id="simStage"></div>
+        <div class="sim-status" id="simStatusText">点击「模拟点击拍摄」验证按顺序跳图与 450ms 防连拍去抖效果。</div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="simRecordBtn">模拟长按录制视频</button>
+        <button type="button" class="btn btn-primary" id="simCaptureBtn">模拟点击拍摄下一张</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="versionsModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>5 个版本实测跑分与架构选优</h3>
+        <button type="button" class="close-btn" id="closeVersionsModalBtn">×</button>
+      </div>
+      <div class="modal-body" id="versionsModalBody">加载中...</div>
     </div>
   </div>
 

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -16,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
                                                       pixelFormat:(OSType)pixelFormat CF_RETURNS_RETAINED;
 
 - (nullable CMSampleBufferRef)createReplacementSampleBufferFromOriginal:(CMSampleBufferRef)originalSampleBuffer CF_RETURNS_RETAINED;
+- (nullable CMSampleBufferRef)createSilentAudioSampleBufferFromOriginal:(CMSampleBufferRef)originalAudioSampleBuffer CF_RETURNS_RETAINED;
+- (nullable UIImage *)currentPreviewUIImage;
 
 - (void)replaceRecordedVideoAtURL:(NSURL *)destURL
                  recordedDuration:(CMTime)duration

@@ -1,0 +1,226 @@
+{
+  "generated_at": 1797492315.3646019,
+  "winner_id": "v3_hybrid_pro",
+  "winner_name": "V3 APFS 零空间双通道 + 7 层全相机管线旗舰版",
+  "winner_score": 100,
+  "results": [
+    {
+      "meta": {
+        "id": "v3_hybrid_pro",
+        "version": "V3",
+        "name": "V3 APFS 零空间双通道 + 7 层全相机管线旗舰版",
+        "tagline": "融合 V1 离线抗杀后台与 V2 零空间占用：APFS clonefile 零拷贝镜像 + 回环热通道 + 7 层相机/预览/静音/选择器 Hook + 450ms 防连拍去抖",
+        "storage_model": "apfs_clonefile_cas_hybrid",
+        "storage_multiplier_formula": "1.0x (APFS CoW)",
+        "transport": "Wi-Fi + USB + APFS Clone + 127.0.0.1 Loopback",
+        "requires_background_keepalive": false,
+        "hook_layers": 7,
+        "zero_drag_watch": true,
+        "capture_debounce": true,
+        "strengths": [
+          "APFS clonefile 写时复制：镜像到多个目标 App 几乎 0 额外磁盘空间（1.0x）且毫秒级完成",
+          "离线与热通道双保险：伴侣在后台或被杀都不掉链子",
+          "覆盖 7 层全管线（VideoDataOutput / PreviewLayer / PhotoOutput / StillImage / MovieFileOutput / AssetWriter+Adaptor / Audio静音 / ImagePicker）",
+          "450ms 防连拍去抖，避免 App 同时触发预览抓拍和 PhotoOutput 导致一次快门连跳两张"
+        ],
+        "tradeoffs": [
+          "完整覆盖面带来稍高一点的代码复杂度（已通过模块化与单元测试覆盖）"
+        ]
+      },
+      "benchmark": {
+        "ingest_16_files_ms": 9.81,
+        "step_avg_ms": 6.19,
+        "signature_ok": true,
+        "signature_detail": {
+          "dedup_hits": 2,
+          "double_shot_debounced": true,
+          "hook_layers": 7,
+          "storage_multiplier": 1.0
+        }
+      },
+      "scores": {
+        "storage_efficiency": 15,
+        "offline_resilience": 20,
+        "hook_coverage": 20,
+        "debounce_simulator": 10,
+        "transport_flexibility": 15,
+        "batch_automation": 10,
+        "measured_perf": 10,
+        "total": 100
+      }
+    },
+    {
+      "meta": {
+        "id": "v5_watchfolder_autopilot",
+        "version": "V5",
+        "name": "V5 文件夹自动监听无人值守 + 移动导播版",
+        "tagline": "自动监听下载目录或主图工作台导出目录，按子文件夹自动建商品包、自然排序并 SHA-256 去重，附带手机网页极速导播台",
+        "storage_model": "watch_folder_cas",
+        "storage_multiplier_formula": "1.0x (CAS)",
+        "transport": "Wi-Fi Auto-Push + Mobile Web Remote",
+        "requires_background_keepalive": false,
+        "hook_layers": 5,
+        "zero_drag_watch": true,
+        "capture_debounce": false,
+        "strengths": [
+          "全自动无人值守：图片/视频落盘即自动建包、排序、去重、推送，无需手动拖拽",
+          "内置响应式手机网页导播台（/mobile），副机或 Safari 可直接切商品/切图"
+        ],
+        "tradeoffs": [
+          "强依赖目录结构习惯，不适合零散单张临时调整"
+        ]
+      },
+      "benchmark": {
+        "ingest_16_files_ms": 9.9,
+        "step_avg_ms": 5.72,
+        "signature_ok": true,
+        "signature_detail": {
+          "first_scan_imported": 4,
+          "rescan_skipped_dups": 4,
+          "natural_order": [
+            "1.jpg",
+            "2.jpg",
+            "10.jpg"
+          ]
+        }
+      },
+      "scores": {
+        "storage_efficiency": 15,
+        "offline_resilience": 20,
+        "hook_coverage": 13,
+        "debounce_simulator": 4,
+        "transport_flexibility": 9,
+        "batch_automation": 10,
+        "measured_perf": 10,
+        "total": 81
+      }
+    },
+    {
+      "meta": {
+        "id": "v4_usb_tunnel",
+        "version": "V4",
+        "name": "V4 USB 有线隧道 + Wi-Fi 双模容灾版",
+        "tagline": "原生实现 Apple usbmuxd 协议枚举有线设备并转发 TCP 隧道，无 Wi-Fi 或路由器隔离环境也可传输大视频，拔线自动回落 Wi-Fi",
+        "storage_model": "cas_dual_transport",
+        "storage_multiplier_formula": "1.0x",
+        "transport": "USB usbmuxd (27015) + Wi-Fi Failover",
+        "requires_background_keepalive": false,
+        "hook_layers": 5,
+        "zero_drag_watch": false,
+        "capture_debounce": false,
+        "strengths": [
+          "数据线直连绕过公司 Wi-Fi AP 隔离与 Windows 防火墙拦截",
+          "大视频同步速度远超弱 Wi-Fi 信号环境，断线自动切回 Wi-Fi"
+        ],
+        "tradeoffs": [
+          "Windows 开启 USB 隧道需要本机装有 Apple Mobile Device Support（iTunes/爱思驱动）且需插线"
+        ]
+      },
+      "benchmark": {
+        "ingest_16_files_ms": 9.62,
+        "step_avg_ms": 5.67,
+        "signature_ok": true,
+        "signature_detail": {
+          "mock_usb_serial": "MOCK-IPHONE-162",
+          "failover_mode": "wifi_failover"
+        }
+      },
+      "scores": {
+        "storage_efficiency": 15,
+        "offline_resilience": 16,
+        "hook_coverage": 13,
+        "debounce_simulator": 4,
+        "transport_flexibility": 14,
+        "batch_automation": 6,
+        "measured_perf": 10,
+        "total": 78
+      }
+    },
+    {
+      "meta": {
+        "id": "v2_loopback_streaming",
+        "version": "V2",
+        "name": "V2 127.0.0.1 回环零拷贝实时流直驱版",
+        "tagline": "全球 CAS 内容寻址去重 + 127.0.0.1 本地回环直驱，手机端零重复文件拷贝且免选目标 App",
+        "storage_model": "cas_dedup_loopback",
+        "storage_multiplier_formula": "1.0x",
+        "transport": "Wi-Fi CAS + 127.0.0.1 Loopback Stream",
+        "requires_background_keepalive": true,
+        "hook_layers": 5,
+        "zero_drag_watch": false,
+        "capture_debounce": false,
+        "strengths": [
+          "SHA-256 全局内容寻址去重，相同素材零重复存储（1.0x 空间）",
+          "无需手动勾选镜像目标 App，注入即读 127.0.0.1:18765 热通道"
+        ],
+        "tradeoffs": [
+          "完全依赖 VCamSync 伴侣在后台保活（需开启静音音频保活，略微增加后台耗电）",
+          "无网络回环权限或伴侣被系统强杀时取景会中断"
+        ]
+      },
+      "benchmark": {
+        "ingest_16_files_ms": 10.91,
+        "step_avg_ms": 6.07,
+        "signature_ok": true,
+        "signature_detail": {
+          "dedup_hits": 2,
+          "storage_multiplier": 1.0,
+          "frame_bytes": 885
+        }
+      },
+      "scores": {
+        "storage_efficiency": 15,
+        "offline_resilience": 10,
+        "hook_coverage": 13,
+        "debounce_simulator": 4,
+        "transport_flexibility": 11,
+        "batch_automation": 6,
+        "measured_perf": 10,
+        "total": 69
+      }
+    },
+    {
+      "meta": {
+        "id": "v1_container_mirror",
+        "version": "V1",
+        "name": "V1 离线沙盒拷贝镜像版（稳态基线）",
+        "tagline": "独立文件全量拷贝进目标 App 沙盒缓存，离线抗杀后台强，磁盘占用随 App 数线性增长",
+        "storage_model": "full_copy_per_app",
+        "storage_multiplier_formula": "1 + N_apps",
+        "transport": "Wi-Fi LAN (HTTP + WebSocket)",
+        "requires_background_keepalive": false,
+        "hook_layers": 5,
+        "zero_drag_watch": false,
+        "capture_debounce": false,
+        "strengths": [
+          "目标 App 无需访问局域网或回环端口，完全离线可用",
+          "即使 VCamSync 被 iOS 杀掉后台，目标 App 仍可继续拍照替换"
+        ],
+        "tradeoffs": [
+          "每多绑定 1 个目标 App 磁盘占用翻倍（1+N 份副本）",
+          "缺少 PreviewLayer 预览层兜底与连拍防抖，大视频拷贝较慢"
+        ]
+      },
+      "benchmark": {
+        "ingest_16_files_ms": 11.22,
+        "step_avg_ms": 6.06,
+        "signature_ok": true,
+        "signature_detail": {
+          "storage_multiplier": 3.0,
+          "source_bytes": 12459,
+          "estimated_phone_bytes": 37377
+        }
+      },
+      "scores": {
+        "storage_efficiency": 6,
+        "offline_resilience": 20,
+        "hook_coverage": 13,
+        "debounce_simulator": 4,
+        "transport_flexibility": 9,
+        "batch_automation": 6,
+        "measured_perf": 10,
+        "total": 68
+      }
+    }
+  ]
+}
